@@ -1,0 +1,79 @@
+# Copyright (c) 2026 Brad Fitzpatrick
+# SPDX-License-Identifier: 0BSD
+
+version: 2
+
+project_name: pve-on-macos-nested-virt-fix
+
+builds:
+  - id: apple-vz-gic-probe
+    main: ./cmd/apple-vz-gic-probe
+    binary: apple-vz-gic-probe
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos:
+      - linux
+    goarch:
+      - arm64
+
+archives:
+  - formats: [tar.gz]
+    files:
+      - README.md
+      - LICENSE
+      - package/*
+
+nfpms:
+  - id: deb
+    package_name: pve-on-macos-nested-virt-fix
+    # No version in the file name, so that
+    # releases/latest/download/pve-on-macos-nested-virt-fix_arm64.deb works.
+    file_name_template: "{{ .PackageName }}_{{ .Arch }}"
+    vendor: Brad Fitzpatrick
+    homepage: https://github.com/bradfitz/pve-on-macos-nested-virt-fix
+    maintainer: Brad Fitzpatrick <bradfitz@tailscale.com>
+    description: |-
+      Work around Apple's macOS Virtualization.framework GICv3 bug that hangs
+      nested KVM guests (such as Proxmox VE guests) on Linux 6.19 and later.
+      Probes for the bug at boot, caches the result per macOS firmware
+      version, and enables kvm-arm.vgic_v3_group1_trap=1 only when needed.
+    license: 0BSD
+    section: admin
+    formats:
+      - deb
+    bindir: /usr/sbin
+    recommends:
+      - grub2-common
+    contents:
+      - src: package/apple-vz-gic-check
+        dst: /usr/sbin/apple-vz-gic-check
+        file_info:
+          mode: 0755
+      - src: package/apple-vz-gic-check.service
+        dst: /usr/lib/systemd/system/apple-vz-gic-check.service
+        file_info:
+          mode: 0644
+      # Not a conffile: dpkg keeps conffiles on "remove", which would leave
+      # the trap enabled after uninstalling. Configure it from
+      # /etc/default/grub instead (see the README).
+      - src: package/apple-vz-gicv3.cfg
+        dst: /etc/default/grub.d/apple-vz-gicv3.cfg
+        file_info:
+          mode: 0644
+    scripts:
+      postinstall: package/postinst.sh
+      preremove: package/prerm.sh
+      postremove: package/postrm.sh
+
+checksum:
+  name_template: SHA256SUMS
+
+changelog:
+  use: git
+
+release:
+  github:
+    owner: bradfitz
+    name: pve-on-macos-nested-virt-fix

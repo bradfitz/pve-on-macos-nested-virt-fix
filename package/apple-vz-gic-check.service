@@ -1,0 +1,18 @@
+# Copyright (c) 2026 Brad Fitzpatrick
+# SPDX-License-Identifier: 0BSD
+
+[Unit]
+Description=Probe Apple Virtualization.framework GICv3 EOI handling for KVM
+Documentation=https://github.com/bradfitz/pve-on-macos-nested-virt-fix
+After=local-fs.target
+Before=pve-guests.service pve-ha-lrm.service
+ConditionArchitecture=arm64
+ConditionPathExists=/dev/kvm
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/apple-vz-gic-check
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

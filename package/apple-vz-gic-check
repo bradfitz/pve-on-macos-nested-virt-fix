@@ -1,0 +1,91 @@
+#!/bin/sh
+# Copyright (c) 2026 Brad Fitzpatrick
+# SPDX-License-Identifier: 0BSD
+# apple-vz-gic-check: decides whether this node needs
+# kvm-arm.vgic_v3_group1_trap=1, by probing, and caches the answer per
+# Apple Virtualization.framework firmware version (DMI bios_version).
+#
+# Background: Apple's emulated GICv3 does not drop the running priority
+# when a guest EOIs a virtual LPI that is not in a list register. Linux
+# 6.19 and later rely on that, so nested guests of this node hang unless
+# KVM traps and emulates the group-1 CPU interface. A fixed macOS needs no
+# trap, so the answer is cached per firmware version, not hardcoded.
+#
+# Runs at boot, before any guest starts. With the trap off and no cached
+# answer, it runs apple-vz-gic-probe (~20 ms). If the firmware is broken,
+# it records that, regenerates the grub config (whose drop-in then adds
+# the trap) and reboots once.
+#
+# With --no-reboot (used by the package's postinst), it never reboots and
+# says so instead.
+set -u
+NOREBOOT=0
+[ "${1:-}" = --no-reboot ] && NOREBOOT=1
+PROBE=/usr/sbin/apple-vz-gic-probe
+CACHE=/var/lib/apple-vz-gic
+log() { echo "apple-vz-gic-check: $*"; }
+
+[ "$(cat /sys/class/dmi/id/sys_vendor 2>/dev/null)" = "Apple Inc." ] &&
+[ "$(cat /sys/class/dmi/id/product_name 2>/dev/null)" = "Apple Virtualization Generic Platform" ] ||
+	{ log "not an Apple Virtualization.framework VM, nothing to do"; exit 0; }
+
+# Only arm64 nodes running KVM can hit this; never probe or cache otherwise
+# (no --nested in Tart, no EL2, or a node that runs no VMs at all).
+[ "$(uname -m)" = aarch64 ] || { log "not aarch64, nothing to do"; exit 0; }
+[ -c /dev/kvm ] || { log "no /dev/kvm, nothing to do"; exit 0; }
+
+FW=$(cat /sys/class/dmi/id/bios_version 2>/dev/null)
+[ -n "$FW" ] || { log "no DMI bios_version, nothing to do"; exit 0; }
+STATE=$CACHE/$FW
+mkdir -p $CACHE
+CACHED=$(cat "$STATE" 2>/dev/null)
+
+if grep -qw 'kvm-arm.vgic_v3_group1_trap=1' /proc/cmdline; then
+	# KVM emulates the EOI itself now, so the probe can't see the firmware.
+	log "firmware $FW: trap is on (cached: ${CACHED:-unknown})"
+	exit 0
+fi
+
+# Kernels before 6.19 keep an acked LPI in its LR, so they never take the
+# broken path, and probing them says nothing about the firmware.
+KV=$(uname -r | sed 's/^\([0-9]*\)\.\([0-9]*\).*/\1 \2/')
+set -- $KV
+if [ "$1" -lt 6 ] || { [ "$1" -eq 6 ] && [ "$2" -lt 19 ]; }; then
+	log "kernel $(uname -r) predates 6.19 and never hits the bug, nothing to do"
+	exit 0
+fi
+
+case "$CACHED" in
+ok)
+	log "firmware $FW: cached ok, no trap needed"
+	exit 0 ;;
+broken)
+	log "firmware $FW: cached broken but booted without the trap" ;;
+*)
+	OUT=$(timeout 10 "$PROBE" 2>&1); RC=$?
+	log "probe: $(echo "$OUT" | grep -E 'RPR|result' | tr '\n' ' ')(exit $RC)"
+	case $RC in
+	0) echo ok > "$STATE"; log "firmware $FW: ok, no trap needed"; exit 0 ;;
+	2) echo broken > "$STATE"; log "firmware $FW: broken" ;;
+	*) log "probe inconclusive, not caching"; exit 0 ;;
+	esac ;;
+esac
+
+# Broken and running without the trap: regenerate grub and reboot, once
+# per firmware version so a misconfigured grub can't cause a reboot loop.
+if [ -e "$STATE.rebooted" ]; then
+	log "already rebooted once for $FW and the trap is still off; check /etc/default/grub.d/apple-vz-gicv3.cfg"
+	exit 0
+fi
+update-grub >/dev/null 2>&1 || { log "update-grub failed"; exit 1; }
+if ! grep -q 'kvm-arm.vgic_v3_group1_trap=1' /boot/grub/grub.cfg; then
+	log "grub config still lacks the trap; not rebooting"
+	exit 1
+fi
+if [ $NOREBOOT = 1 ]; then
+	log "reboot to enable kvm-arm.vgic_v3_group1_trap=1 (nested KVM guests will hang until then)"
+	exit 0
+fi
+touch "$STATE.rebooted"
+log "rebooting to enable kvm-arm.vgic_v3_group1_trap=1"
+systemctl --no-block reboot

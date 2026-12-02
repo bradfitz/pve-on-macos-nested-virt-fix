@@ -1,5 +1,24 @@
 # pve-on-macos-nested-virt-fix
 
+> [!IMPORTANT]
+> **Apple fixed this bug in macOS 27.2. This repo is archived; you no longer
+> need it.**
+>
+> Verified on macOS 27.2.1 on an M4 Mac mini (VM firmware `2167.0.0.0.0`):
+> `apple-vz-gic-probe` reports the running priority dropping correctly, and
+> a nested Debian 13 guest boots to a login prompt, handles thousands of
+> virtio MSI-X interrupts, and shuts down cleanly, on a PVE node running
+> `proxmox-kernel-7.0.14-30-pve` **without** `kvm-arm.vgic_v3_group1_trap=1`.
+> The same node on macOS 26.7.3 (VM firmware `2103.160.2.0.0`) still had the
+> bug.
+>
+> **If you installed this package:** update the Mac to macOS 27.2 or later,
+> then on each PVE node run `apt purge pve-on-macos-nested-virt-fix` and
+> reboot. Removing the package regenerates the GRUB config without the trap.
+> Don't count on the package turning the trap off by itself after the
+> update: a node that boots with the trap can't probe Apple's behavior, so
+> it keeps the trap.
+
 Want to run Proxmox Virtual Environment (PVE) on a Mac Mini cluster, using
 macOS nested virtualization? This helps.
 
@@ -76,9 +95,9 @@ guests:
    fine, it caches that and does nothing.
 
 So each new macOS firmware version costs one probe and at most one extra
-reboot. A macOS update that fixes the bug turns the trap off again by
-itself. Kernels older than 6.19 never trigger the bug, so they never get
-the trap.
+reboot. Kernels older than 6.19 never trigger the bug, so they never get
+the trap. (A node already booted with the trap can't probe, so it doesn't
+notice a macOS update that fixes the bug; see the note at the top.)
 
 ## Install
 
@@ -111,7 +130,7 @@ also forget the cached results), then reboot.
 | | Affected | Not affected |
 |---|---|---|
 | KVM host kernel | Linux 6.19 and later, including `proxmox-kernel-7.0` and `proxmox-kernel-7.3` | Linux 6.18 and earlier, including `proxmox-kernel-6.17` and Debian 13's 6.12 |
-| macOS | 26.6.2 (M4 Pro Mac mini) and 27.0 (M5 Pro Mac mini, VM firmware `2164.0.0.0.0`), both verified broken | No fixed version is known yet |
+| macOS | 26.6.2 (M4 Pro Mac mini), 26.7.3 (M4 Mac mini, VM firmware `2103.160.2.0.0`), and 27.0 (M5 Pro Mac mini, VM firmware `2164.0.0.0.0`), all verified broken | 27.2 and later; verified fixed on 27.2.1 (M4 Mac mini, VM firmware `2167.0.0.0.0`) |
 
 Bare-metal Linux on Apple silicon (Asahi Linux) is not affected. There,
 Linux's own KVM already traps these registers on Apple CPUs.
